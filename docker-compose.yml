@@ -1,0 +1,98 @@
+# Task Register: database, Django API and the React app behind nginx.
+#   cp .env.example .env   # then set the secrets
+#   docker compose up --build
+#   open http://localhost:8080
+name: task-register
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DB_NAME:-task_register}
+      POSTGRES_USER: ${DB_USER:-task_register}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks: [internal]
+
+  backend:
+    build: ./backend
+    image: ${IMAGE_PREFIX:-task-register}-backend:${IMAGE_TAG:-local}
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      # Separate variables: the password is passed exactly as written in .env (no URL-encoding needed)
+      DB_HOST: db
+      DB_PORT: "5432"
+      DB_NAME: ${DB_NAME:-task_register}
+      DB_USER: ${DB_USER:-task_register}
+      DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?Set DJANGO_SECRET_KEY in .env}
+      DJANGO_DEBUG: "false"
+      DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:-localhost,127.0.0.1}
+      DJANGO_CSRF_TRUSTED_ORIGINS: ${DJANGO_CSRF_TRUSTED_ORIGINS:-http://localhost:8080}
+      DJANGO_SECURE_COOKIES: ${DJANGO_SECURE_COOKIES:-false}
+      DJANGO_SECURE_SSL_REDIRECT: ${DJANGO_SECURE_SSL_REDIRECT:-false}
+      DJANGO_HSTS_SECONDS: ${DJANGO_HSTS_SECONDS:-0}
+      DJANGO_LOG_LEVEL: ${DJANGO_LOG_LEVEL:-INFO}
+      # The nginx web container is the one trusted proxy in front of the API (see .env.example).
+      DJANGO_NUM_PROXIES: ${DJANGO_NUM_PROXIES:-1}
+      API_DOCS_ENABLED: ${API_DOCS_ENABLED:-true}
+      DJANGO_ADMIN_ENABLED: ${DJANGO_ADMIN_ENABLED:-}
+      SYSTEM_EVENT_RETENTION_DAYS: ${SYSTEM_EVENT_RETENTION_DAYS:-90}
+      # The 13 work groups, directions, sub-objectives, members and their accounts (missing records only).
+      LOAD_INITIAL_DATA: ${LOAD_INITIAL_DATA:-true}
+      INITIAL_USER_PASSWORD: ${INITIAL_USER_PASSWORD:-}
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      ADMIN_RESET: ${ADMIN_RESET:-false}
+      # true only for a trial: 55 sample tasks and the trial users. false: the register starts with no tasks.
+      SEED_DEMO: ${SEED_DEMO:-false}
+      DEMO_USER_PASSWORD: ${DEMO_USER_PASSWORD:-}
+      EMAIL_HOST: ${EMAIL_HOST:-}
+      EMAIL_PORT: ${EMAIL_PORT:-587}
+      EMAIL_HOST_USER: ${EMAIL_HOST_USER:-}
+      EMAIL_HOST_PASSWORD: ${EMAIL_HOST_PASSWORD:-}
+      EMAIL_USE_TLS: ${EMAIL_USE_TLS:-true}
+      DEFAULT_FROM_EMAIL: ${DEFAULT_FROM_EMAIL:-TMO Task Register <no-reply@localhost>}
+      APP_PUBLIC_URL: ${APP_PUBLIC_URL:-}
+      # Rate limits per client address: off unless set (see .env.example).
+      THROTTLE_LOGIN: ${THROTTLE_LOGIN:-off}
+      THROTTLE_LOGIN_CODE: ${THROTTLE_LOGIN_CODE:-off}
+      THROTTLE_ANON: ${THROTTLE_ANON:-off}
+      THROTTLE_USER: ${THROTTLE_USER:-off}
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    networks: [internal]
+
+  frontend:
+    build:
+      context: ./frontend
+    image: ${IMAGE_PREFIX:-task-register}-frontend:${IMAGE_TAG:-local}
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "${APP_PORT:-8080}:8080"
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    networks: [internal]
+
+volumes:
+  pgdata:
+
+networks:
+  internal:

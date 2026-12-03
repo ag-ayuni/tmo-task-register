@@ -1,0 +1,26 @@
+[project]
+name = "task-register-backend"
+version = "1.0.0"
+requires-python = ">=3.12"
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+extend-exclude = ["*/migrations/*"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "DJ", "S", "SIM", "C4", "PIE", "PERF", "RET", "RUF", "T20"]
+# RUF012: class attributes of Django and DRF (Meta, permission_classes, ...) are read, never changed.
+# RUF001-003: Arabic text and typographic quotes and dashes are intended.
+ignore = ["S101", "S106", "S311", "RUF012", "RUF001", "RUF002", "RUF003",
+          # PERF401: loops that add rows from several sources read more clearly than comprehensions here.
+          "PERF401"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S"]
+
+[tool.pytest.ini_options]
+DJANGO_SETTINGS_MODULE = "config.settings"
+python_files = ["test_*.py"]
+addopts = "-q"
+filterwarnings = ["ignore:No directory at:UserWarning"]

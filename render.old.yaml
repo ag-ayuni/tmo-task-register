@@ -1,0 +1,203 @@
+# OLD Blueprint (before 1.46), kept for reference: the services were named task-register, task-register-api
+# and task-register-db. Use render.yaml. Render reads only render.yaml.
+# Render Blueprint for production on a Render Pro workspace.
+#   Render dashboard -> New -> Blueprint -> pick this repository -> Apply.   Full steps: docs/render.md
+#
+# What the Pro workspace adds, and how this file uses it (1.41):
+#   autoscaling           the API runs 1 to 3 instances and adds one when CPU or memory stays high
+#                         (Hobby workspaces can only scale by hand). Sessions, sign-in lockouts and the
+#                         settings live in Postgres, so every instance sees the same state.
+#   database high availability
+#                         ready to switch on (a standby copy in another zone, automatic failover). It needs a
+#                         database plan with at least 1 CPU (this file uses 1c-2g) and doubles the database
+#                         cost, so it stays off until you set highAvailability.enabled to true below.
+#   point-in-time recovery  the database can be brought back to any moment of the past 7 days.
+#   private network       the database accepts connections only from the services of this workspace.
+#   preview environments  available on Pro, left off: a preview copies the whole stack (with its own database)
+#                         for each pull request. Set previews.generation to manual to use them on request.
+#   team members          unlimited on Pro: invite the people who manage the deployment in the dashboard.
+#
+# It creates three resources in one region (Frankfurt, the closest Render region to Saudi Arabia):
+#   task-register-db            Render Postgres 16 (1 CPU, 2 GB): point-in-time recovery for the past
+#                               7 days, reachable only from the services below (private network)
+#   task-register-api           Django + DRF (gunicorn) on Render's native Python runtime, autoscaled from
+#                               1 to 3 instances; migrations and set-up run once in the pre-deploy step,
+#                               so a failed migration never goes live
+#   task-register               the React app as a static site; it forwards /api, /admin and /static to
+#                               the API, so the browser sees one address (cookies and CSRF just work)
+#
+# Backups (1.44): no backup job here. The database is backed up by Render (point-in-time recovery, and the
+# daily or weekly backups set up in the Render dashboard); see docs/render.md.
+#
+# Instance types use Render's current names (since August 2026): 1c-2g was "Standard". Change them here, or later in the dashboard, as usage grows: 2c-4g (the former "Pro") for
+# the API if pages slow down with many people signed in, 1c-4g or 2c-8g for the database.
+#
+# The addresses below assume Render keeps the service names (task-register.onrender.com and
+# task-register-api.onrender.com). With a custom domain, or if Render adds a suffix to a taken name, update
+# the three API routes at the bottom and DJANGO_ALLOWED_HOSTS, DJANGO_CSRF_TRUSTED_ORIGINS and
+# APP_PUBLIC_URL, then sync the Blueprint (docs/render.md, "Custom domain").
+
+previews:
+  generation: off
+
+databases:
+  - name: task-register-db
+    plan: 1c-2g
+    region: frankfurt
+    postgresMajorVersion: "16"
+    databaseName: task_register
+    user: task_register
+    diskSizeGB: 15
+    storageAutoscalingEnabled: true
+    # Pro workspace: a standby in another zone takes over automatically if the primary fails. Doubles the
+    # database cost; switch on when the register becomes business-critical.
+    highAvailability:
+      enabled: false
+    # Only the services of this workspace and region can connect (private network). To use psql or a
+    # database tool from your computer, add your office's public address here (CIDR, e.g. 203.0.113.4/32).
+    ipAllowList: []
+
+services:
+  # ---- Django API ---------------------------------------------------------------------------------
+  - type: web
+    name: task-register-api
+    runtime: python
+    plan: 1c-2g
+    region: frankfurt
+    rootDir: backend
+    # Pro workspace autoscaling: one instance most of the time, up to three under load. Each instance runs
+    # 3 gunicorn workers; every instance is billed at the same plan while it runs.
+    scaling:
+      minInstances: 1
+      maxInstances: 3
+      targetCPUPercent: 70
+      targetMemoryPercent: 75
+    buildCommand: pip install -r requirements.txt && python manage.py collectstatic --noinput
+    # Runs before each deploy goes live: migrations, roles and permissions, the organisation's initial data
+    # (work groups, lists, members and their accounts; missing records only), the administrator from
+    # ADMIN_PASSWORD, and the initial password for accounts that have not signed in yet. The register
+    # starts with no tasks; SEED_DEMO=true (trials only) loads the sample tasks and the trial users.
+    preDeployCommand: >-
+      python manage.py migrate --noinput
+      && python manage.py setup_roles
+      && if [ "$SEED_DEMO" = "true" ]; then python manage.py seed_demo; else python manage.py load_initial_data; fi
+      && python manage.py create_admin
+      && python manage.py apply_initial_passwords
+    startCommand: >-
+      gunicorn config.wsgi:application --bind 0.0.0.0:$PORT --workers 3 --timeout 120
+      --access-logfile - --forwarded-allow-ips "*"
+    healthCheckPath: /healthz
+    maxShutdownDelaySeconds: 30
+    autoDeployTrigger: commit
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12"
+      - key: DATABASE_URL
+        fromDatabase:
+          name: task-register-db
+          property: connectionString
+      - key: DJANGO_SECRET_KEY
+        generateValue: true
+      - key: DJANGO_DEBUG
+        value: "false"
+      # The API's own address is added automatically (RENDER_EXTERNAL_HOSTNAME); this adds the web app's.
+      - key: DJANGO_ALLOWED_HOSTS
+        value: task-register.onrender.com
+      - key: DJANGO_CSRF_TRUSTED_ORIGINS
+        value: https://task-register.onrender.com
+      # HTTPS only: secure cookies, redirect plain HTTP, and ask browsers to stay on HTTPS for a year.
+      - key: DJANGO_SECURE_COOKIES
+        value: "true"
+      - key: DJANGO_SECURE_SSL_REDIRECT
+        value: "true"
+      - key: DJANGO_HSTS_SECONDS
+        value: "31536000"
+      - key: DJANGO_LOG_LEVEL
+        value: INFO
+      # The Django admin site at /admin/ is off until an administrator switches it on in the application
+      # (System settings > Django admin site). To fix it from here instead, add DJANGO_ADMIN_ENABLED with
+      # "true" (always on) or "false" (always off; the switch is then locked).
+      - key: APP_PUBLIC_URL
+        value: https://task-register.onrender.com
+      # The administrator (any password; a weak one must be replaced at the first sign-in). Render asks for
+      # it when the Blueprint is created. A new value is applied at the next deploy and unlocks the account.
+      - key: ADMIN_USERNAME
+        value: admin
+      - key: ADMIN_PASSWORD
+        sync: false
+      # Initial password of every account that has not signed in yet (any value; each person chooses their
+      # own strong password at the first sign-in). Render asks for it when the Blueprint is created.
+      - key: INITIAL_USER_PASSWORD
+        sync: false
+      # Trials only: "true" loads the 55 sample tasks and the trial users at the next deploy. The sample can
+      # also be loaded and removed in the application (System settings > Sample data).
+      - key: SEED_DEMO
+        value: "false"
+      # Outgoing email (delegation notices, the email code at sign-in). Empty EMAIL_HOST: no email is sent.
+      # Microsoft 365: smtp.office365.com, port 587, a mailbox allowed to send (EMAIL_HOST_USER).
+      - key: EMAIL_HOST
+        sync: false
+      - key: EMAIL_PORT
+        value: "587"
+      - key: EMAIL_USE_TLS
+        value: "true"
+      - key: EMAIL_HOST_USER
+        sync: false
+      - key: EMAIL_HOST_PASSWORD
+        sync: false
+      - key: DEFAULT_FROM_EMAIL
+        value: TMO Task Register <no-reply@al-ayuni.com>
+
+  # ---- React web app ------------------------------------------------------------------------------
+  - type: web
+    name: task-register
+    runtime: static
+    rootDir: frontend
+    buildCommand: npm ci && npm run build
+    staticPublishPath: dist
+    autoDeployTrigger: commit
+    envVars:
+      - key: NODE_VERSION
+        value: "20"
+    # Security headers (OWASP A05), the same as the Docker nginx sends (frontend/docker/security-headers.conf):
+    # a strict Content-Security-Policy with no inline scripts, no framing, no MIME sniffing, HTTPS only.
+    headers:
+      - path: /*
+        name: Content-Security-Policy
+        value: "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
+      - path: /*
+        name: X-Frame-Options
+        value: DENY
+      - path: /*
+        name: X-Content-Type-Options
+        value: nosniff
+      - path: /*
+        name: Referrer-Policy
+        value: same-origin
+      - path: /*
+        name: Strict-Transport-Security
+        value: max-age=31536000; includeSubDomains
+      - path: /*
+        name: Permissions-Policy
+        value: camera=(), microphone=(), geolocation=(), payment=(), usb=()
+      - path: /*
+        name: Cross-Origin-Opener-Policy
+        value: same-origin
+      - path: /index.html
+        name: Cache-Control
+        value: no-cache
+    # Rules run top to bottom, and only when no built file matches the path.
+    routes:
+      - type: rewrite
+        source: /api/*
+        destination: https://task-register-api.onrender.com/api/*
+      - type: rewrite
+        source: /admin/*
+        destination: https://task-register-api.onrender.com/admin/*
+      - type: rewrite
+        source: /static/*
+        destination: https://task-register-api.onrender.com/static/*
+      # Links such as /tasks/12 and page refreshes load the React app.
+      - type: rewrite
+        source: /*
+        destination: /index.html
