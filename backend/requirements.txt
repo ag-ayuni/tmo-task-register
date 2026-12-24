@@ -1,0 +1,30 @@
+# Exact versions, generated from requirements.in (see the command there). Update both together.
+argon2-cffi==25.1.0
+argon2-cffi-bindings==26.2.0
+asgiref==3.14.0
+attrs==26.1.0
+cffi==2.1.1
+cryptography==51.0.1
+django==6.1.4
+django-environ==0.14.0
+django-filter==26.2
+djangorestframework==3.18.3
+drf-spectacular==0.30.0
+et-xmlfile==2.0.0
+gunicorn==27.0.1
+inflection==0.6.1
+jsonschema==4.26.0
+jsonschema-specifications==2025.9.1
+openpyxl==3.1.5
+psycopg==3.3.11
+psycopg-binary==3.3.11 ; implementation_name != 'pypy'
+pycparser==3.12 ; implementation_name != 'PyPy'
+pyyaml==6.0.5
+referencing==0.37.0
+rpds-py==2026.9.1
+segno==1.6.6
+sqlparse==0.6.1
+typing-extensions==4.16.0 ; python_full_version < '3.13'
+tzdata==2026.6 ; sys_platform == 'win32'
+uritemplate==4.2.0
+whitenoise==6.12.0

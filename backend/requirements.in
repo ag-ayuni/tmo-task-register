@@ -1,0 +1,14 @@
+# Direct dependencies. requirements.txt holds the exact, tested versions, for every Python the app runs on:
+#   uv pip compile requirements.in --universal --python-version 3.12 --no-annotate -o requirements.txt
+Django~=6.1.4
+djangorestframework~=3.18
+django-filter~=26.2
+drf-spectacular~=0.30
+django-environ~=0.14
+psycopg[binary]~=3.3
+argon2-cffi~=25.1
+whitenoise~=6.12
+gunicorn~=27.0
+openpyxl~=3.1
+cryptography>=51
+segno~=1.6
